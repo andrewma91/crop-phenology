@@ -1,1 +1,1 @@
-# CVPR
+# Crosscrop phenology estimator
