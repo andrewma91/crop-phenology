@@ -37,6 +37,13 @@ class PhenologyDataset(Dataset):
         self.crop_to_id = crop_to_id
         assert "date_ordinal" in self.df.columns, "pass df from load_manifest()"
 
+        if train:
+            self.transform = transforms.Compose([transforms.RandomResizedCrop(image_size, scale=(0.7, 1.0)),transforms.RandomHorizontalFlip(),
+                                                 transforms.ColorJitter(0.2, 0.2, 0.2),transforms.ToTensor(),
+                                                 transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225])]
+                                               )
+        else:
+            self.transform =transforms.Compose([transforms.Resize(int(image_size * 1.14)), transforms.CenterCrop(image_size), transforms.ToTensor(), transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225])])
 
     def __len__(self) -> int:
         return len(self.df)
@@ -58,16 +65,41 @@ class PhenologyDataset(Dataset):
         pseudo_label = row.get("pseudo_label", np.nan)
         has_pseudo = pd.notna(pseudo_label)
 
+        if row["crop"] not in self.crop_to_id:
+            raise KeyError(f"Manifest row has crop={row['crop']!r} and not in config.data.crops " f"({list(self.crop_to_id.keys())}). Add to config's crop list.")
+
+        return {"image": image, "crop_id": self.crop_to_id[row["crop"]], "group_id": row["group_id"],"date_ordinal": row["date_ordinal"], "label": float(label)
+                if has_label else 0.0,"has_label": bool(has_label), "pseudo_label": float(pseudo_label)
+                if has_pseudo else 0.0, "has_pseudo": bool(has_pseudo)
+               }
+
 
 class GroupedBatchSampler(Sampler):
     def __init__(self, df: pd.DataFrame, batch_size: int, shuffle: bool = True):
-        #
+        self.batch_size = batch_size
+        self.shuffle = shuffle
+        self.groups: list[list[int]] = [g.index.tolist() for _, g in df.groupby("group_id")]
 
     def __iter__(self):
-        #
-      
+        groups = list(self.groups)
+        if self.shuffle:
+            random.shuffle(groups)
+            for g in groups:
+                random.shuffle(g)
+
+        batch: list[int] = []
+        for group in groups:
+            for idx in group:
+                batch.append(idx)
+                if len(batch) == self.batch_size:
+                    yield batch
+                    batch = []
+        if batch:
+            yield batch
+
     def __len__(self) -> int:
-        #
+        total = sum(len(g) for g in self.groups)
+        return (total + self.batch_size - 1) // self.batch_size
 
 
 def collate_with_ranking_pairs(items: list[dict], max_pairs_per_group: int = 8) -> Batch:
@@ -93,6 +125,9 @@ def collate_with_ranking_pairs(items: list[dict], max_pairs_per_group: int = 8) 
             for b in range(a + 1, len(idxs_sorted))
             if items[idxs_sorted[a]]["date_ordinal"] != items[idxs_sorted[b]]["date_ordinal"]
                           ]
+        if len(candidate_pairs)>max_pairs_per_group:
+            candidate_pairs=random.sample(candidate_pairs, max_pairs_per_group)
+        pairs.extend(candidate_pairs)
 
     rank_pairs = torch.tensor(pairs,dtype=torch.long) if pairs else torch.zeros((0, 2), dtype=torch.long)
 
@@ -100,7 +135,16 @@ def collate_with_ranking_pairs(items: list[dict], max_pairs_per_group: int = 8) 
 
 
 def split_manifest_by_group(df: pd.DataFrame, val_fraction: float, seed: int = 0) -> tuple[pd.DataFrame, pd.DataFrame]:
-    # update
+    split_col = "split_key" if "split_key" in df.columns else "group_id"
+
+    rng = np.random.default_rng(seed)
+    keys = np.array(df[split_col].unique(), dtype=object)
+    rng.shuffle(keys)
+    n_val_keys =max(1, int(len(keys) * val_fraction))
+    val_keys =set(keys[:n_val_keys])
+
+    val_mask =df[split_col].isin(val_keys)
+    return df[~val_mask].reset_index(drop=True),df[val_mask].reset_index(drop=True)
 
 
 def build_dummy_manifest(path: str, n_rows: int = 200, n_groups: int = 20, seed: int = 0) -> None:
