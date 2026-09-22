@@ -11,7 +11,7 @@ from scipy.stats import spearmanr
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 
-from data.dataset import (GroupedBatchSampler, collate_with_ranking_pairs,load_manifest, split_manifest_by_group)
+from data.dataset import (GroupedBatchSampler,PhenologyDataset, collate_with_ranking_pairs,load_manifest, split_manifest_by_group)
 from models.losses import CombinedPhenologyLoss
 from models.model import build_model
 
@@ -23,8 +23,26 @@ def cosine_schedule_multiplier(step: int, total_steps: int, warmup_steps: int) -
     return 0.5*(1 +math.cos(math.pi * min(progress, 1.0)))
 
 
+@torch.no_grad()
 def validate(model: torch.nn.Module, loader: DataLoader, device: torch.device) -> dict[str, float]:
-    # update
+    model.eval()
+    all_preds, all_labels = [], []
+    for batch in loader:
+        preds = model(batch.images.to(device), batch.crop_ids.to(device)).cpu().numpy()
+        mask = batch.label_mask.numpy()
+        if mask.any():
+            all_preds.append(preds[mask])
+            all_labels.append(batch.labels.numpy()[mask])
+    model.train()
+
+    if not all_preds:
+        return {"n_labeled": 0, "mae": float("nan"),"spearman": float("nan")}
+
+    preds = np.concatenate(all_preds)
+    labels = np.concatenate(all_labels)
+    mae = float(np.mean(np.abs(preds - labels)))
+    spearman = float(spearmanr(preds,labels).statistic) if len(preds)>1 else float("nan")
+    return {"n_labeled": int(len(preds)), "mae": mae, "spearman": spearman}
 
 
 def main(config_path: str) -> None:
@@ -33,6 +51,8 @@ def main(config_path: str) -> None:
 
     requested_device = config["train"]["device"]
     device=torch.device(requested_device if torch.cuda.is_available() else "cpu")
+    if requested_device =="cuda" and device.type == "cpu":
+        print("this will be slow because CPU.")
     use_amp= bool(config["train"]["amp"]) and device.type== "cuda"
 
     torch.manual_seed(config["train"]["seed"])
@@ -43,6 +63,8 @@ def main(config_path: str) -> None:
     full_df = load_manifest(config["data"]["manifest_csv"])
     train_df, val_df = split_manifest_by_group(full_df, config["eval"]["val_fraction"], config["eval"]["val_seed"])
     print(f"train: {len(train_df)} photos / {train_df['group_id'].nunique()} groups  |  " f"val: {len(val_df)} photos / {val_df['group_id'].nunique()} groups")
+    if len(val_df) == 0:
+        raise ValueError("val split is empty .")
 
     image_size=config["data"]["image_size"]
     image_root=config["data"]["image_root"]
@@ -88,7 +110,17 @@ def main(config_path: str) -> None:
                 predictions = model(images, crop_ids)
                 losses = loss_fn(predictions, labels,label_mask, rank_pairs, pseudo_labels=pseudo_labels,pseudo_mask=pseudo_mask, group_keys=None, target_lookup=target_lookup)
                 loss =losses["total"] / grad_accum
+
             loss.backward()
+
+            is_last_batch = (i + 1) == len(train_loader)
+            if (i + 1) % grad_accum == 0 or is_last_batch:
+                torch.nn.utils.clip_grad_norm_(model.parameters(), config["train"]["grad_clip_norm"])
+                optimizer.step()
+                optimizer.zero_grad()
+                optimizer_step += 1
+
+            pbar.set_postfix({k: f"{v.item():.4f}" for k, v in losses.items()} | {"lr": f"{optimizer.param_groups[-1]['lr']:.2e}"})
 
         val_metrics = validate(model, val_loader, device)
         print(f"[epoch {epoch}] val: n_labeled={val_metrics['n_labeled']} " f"mae={val_metrics['mae']:.4f} spearman={val_metrics['spearman']:.4f}")
