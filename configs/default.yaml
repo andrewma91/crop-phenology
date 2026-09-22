@@ -1,0 +1,44 @@
+data:
+  manifest_csv: "manifest_combined.csv"
+  image_root: "data/raw/inaturalist/images"
+
+  image_size: 224
+  loss_weights:
+    supervised: 1.0
+    temporal_rank: 0.5
+    distributional: 0.25
+    pseudo_label: 0.25
+    
+model:
+  backbone: "vit_small_patch16_dinov3.lvd1689m"
+  pretrained: true
+  freeze_backbone: false
+  embed_dim: 384
+  crop_embed_dim: 32
+  head_hidden_dim: 128
+
+pseudo_labels:
+  model_name: "hf-hub:imageomics/bioclip-2"
+  confidence_threshold: 0.6
+
+train:
+  batch_size: 16
+  
+  grad_accum_steps: 1
+  epochs: 22
+  
+  lr: 3.0e-5
+  backbone_lr_mult: 0.1
+  weight_decay: 0.01
+  warmup_epochs: 2
+  grad_clip_norm: 1.0
+  amp: true
+  
+  num_workers: 8
+  seed: 0
+  device: "cuda"
+
+eval:
+  val_fraction: 0.15
+  
+  val_seed: 0
