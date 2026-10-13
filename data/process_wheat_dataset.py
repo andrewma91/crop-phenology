@@ -60,3 +60,10 @@ if __name__ == "__main__":
 
     manifest = build_wheat_manifest(args.root, args.every_n_days, args.include_f)
     manifest.to_csv(args.out, index=False)
+    if manifest.empty:
+        print("put BLAZ..._l / _r folders")
+    else:
+        print(f"Wrote {len(manifest)} rows from {manifest['group_id'].nunique()} camera-side folders " f"({manifest['split_key'].nunique()} cameras) to {args.out}")
+        print("images per stage:", manifest["stage"].value_counts().sort_index().to_dict())
+        if manifest["split_key"].nunique() < 15:
+            print("fewer than ~15 cameras. will be noisy - add more.")
