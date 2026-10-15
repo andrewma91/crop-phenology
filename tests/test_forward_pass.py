@@ -83,5 +83,13 @@ def test_pipeline():
     assert val_metrics["n_labeled"]>=0
     if val_metrics["n_labeled"]>=2:
         assert -1.0<=val_metrics["spearman"]<=1.0
-        assert val_metrics["mae"]>=0.0if __name__ == "__main__":
+        assert val_metrics["mae"]>=0.0
+
+    print("all passed!!")
+    print(f"dataset size: {len(dataset)}|val size: {len(val_dataset)}")
+    print(f"batches: {len(loader)}")
+    print(f"saw ranking pairs: {saw_a_rank_pair}|saw hard labels: {saw_a_label}|saw pseudo-labels: {saw_a_pseudo_label}")
+    print(f"val_metrics: {val_metrics}")
+
+if __name__ == "__main__":
     test_pipeline()
