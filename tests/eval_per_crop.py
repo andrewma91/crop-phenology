@@ -43,6 +43,8 @@ def main(checkpoint_path: str, config_path: str) -> None:
 
     all_preds, all_labels, all_crops = np.array(all_preds), np.array(all_labels), np.array(all_crops)
 
+    print(f"\n{'Crop':<10} {'N':>4} {'MAE':>8} {'Spearman':>10}")
+    print("-" * 36)
     for crop in crops:
         mask = all_crops==crop
         n = mask.sum()
