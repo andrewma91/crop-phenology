@@ -25,6 +25,8 @@ def main():
 
     sim_matrix = (text_feats @ text_feats.T).numpy()
 
+    print("\npairwise cos sim between stage prompts")
+    print("(1.0 = same to BioCLIP's text encoder):\n")
     stage_labels = [f"stage_{i}" for i in range(len(prompts))]
     header = "".join(f"{s:>10}" for s in stage_labels)
     print(f"{'':>10}{header}")
@@ -36,7 +38,7 @@ def main():
         print(f"stage_{i} (progress={pos:.2f}): {prompt_text}")
 
     off_diagonal = sim_matrix[~torch.eye(len(stage_labels), dtype=bool).numpy()]
-    print(f"{off_diagonal.mean():.4f} " f"(min={off_diagonal.min():.4f}, max={off_diagonal.max():.4f})")
+    print(f"\nOff-diagonal mean similarity: {off_diagonal.mean():.4f} " f"(min={off_diagonal.min():.4f}, max={off_diagonal.max():.4f})")
 
 if __name__ == "__main__":
     main()
